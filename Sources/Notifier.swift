@@ -1,35 +1,32 @@
 import Foundation
 
-/// 系统横幅：低电量提醒（跨阈值报一次、回升重新武装）+ 一次性原因的单发通知。
+/// 系统横幅：低电量提醒（每档报一次、回升到 22% 重置）
 ///
 /// 走 osascript，不用 UNUserNotificationCenter（后者要求打包成 .app）。
-/// 代价是署名「脚本编辑器」。文本从 argv 传，省掉转义。
 final class Notifier {
 
-    /// 从高到低，跨过哪个报哪个。
     private let thresholds = [20, 10]
-    private var alreadyNotified: Set<Int> = []
+    private static let notifiedKey = "lowBatteryNotifiedThresholds"
+    private var alreadyNotified = Set(UserDefaults.standard.array(forKey: notifiedKey) as? [Int] ?? []) {
+        didSet {
+            UserDefaults.standard.set(Array(alreadyNotified), forKey: Self.notifiedKey)
+        }
+    }
 
     var emit: ((String) -> Void)?
 
     func check(percent: Int, charging: Bool) {
-        // 充电中不打扰，并重新武装阈值。
-        if charging {
-            alreadyNotified.removeAll()
+        // 回升到 22% 才开始新一轮提醒，避免阈值附近波动反复弹窗。
+        if percent >= 22 {
+            if !alreadyNotified.isEmpty { alreadyNotified.removeAll() }
             return
         }
+        guard !charging else { return }
 
-        // 电量回升时重新武装。
-        alreadyNotified = alreadyNotified.filter { percent <= $0 }
-
-        for threshold in thresholds where percent <= threshold && !alreadyNotified.contains(threshold) {
-            alreadyNotified.insert(threshold)
-            post(percent: percent, threshold: threshold)
-            break   // 一次只报最相关的那个
-        }
-    }
-
-    private func post(percent: Int, threshold: Int) {
+        let reached = thresholds.filter { percent <= $0 }
+        guard reached.contains(where: { !alreadyNotified.contains($0) }) else { return }
+        // 一次跨过两档时一起记下，只发一条横幅；记录落盘供重启后恢复。
+        alreadyNotified.formUnion(reached)
         showBanner(title: "Keychron K3",
                    body: "电量剩余 \(percent)%")
     }
