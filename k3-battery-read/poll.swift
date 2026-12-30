@@ -1,6 +1,6 @@
-// k3batt — 验证「读 K3 电量」这套思路能不能套到别的键盘上
-// 用法: k3batt [型号] [间隔秒数]
-//   型号默认 "Keychron K3"，传别的型号就能测别的键盘
+// k3batt — Check whether another keyboard uses the K3 battery report format.
+// Usage: k3batt [product] [interval-in-seconds]
+//   The product name defaults to "Keychron K3".
 import Foundation
 import IOKit.hid
 
@@ -37,8 +37,8 @@ func readPercent(_ dev: IOHIDDevice) -> Int? {
     return Int(buf[1])
 }
 
-print("k3batt — 每 \(Int(interval)) 秒读一次 \(product) (Ctrl-C 退出)")
-print("时间       电量   原始")
+print("k3batt — Polling every \(Int(interval)) seconds for \(product) (Control-C to quit)")
+print("Time       Level  Raw report")
 print("─────────────────────────────")
 
 var last: Int? = nil
@@ -55,14 +55,14 @@ while true {
                 print("\(stamp())   \(String(format: "%3d", pct))%   \(raw)\(arrow)")
                 last = pct
             } else {
-                print("\(stamp())    --    读取失败（键盘可能切到了有线模式）")
+                print("\(stamp())    --    Read failed (the keyboard may be in wired mode)")
             }
             IOHIDDeviceClose(dev, IOOptionBits(kIOHIDOptionsTypeNone))
         } else {
-            print("\(stamp())    --    无法打开设备")
+            print("\(stamp())    --    Could not open the device")
         }
     } else {
-        print("\(stamp())    --    没找到 \(product)（未连接 / 不在蓝牙模式）")
+        print("\(stamp())    --    \(product) not found. Check the Bluetooth connection and keyboard mode.")
     }
     fflush(stdout)
     RunLoop.current.run(until: Date().addingTimeInterval(interval))

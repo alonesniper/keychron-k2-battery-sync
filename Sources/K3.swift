@@ -1,12 +1,12 @@
 import Foundation
 import IOKit.hid
 
-/// 单个配件电源。两款同时连接时沿用 K3。
+/// Publish one keyboard at a time, preferring the K3 if both are connected.
 enum KeyboardModel: String, CaseIterable {
     case k3 = "Keychron K3"
     case k2 = "Keychron K2"
 
-    /// 读取和监听只枚举这两款蓝牙设备。不同键盘可能共用 VID/PID。
+    /// Limit reads and connection events to these Bluetooth models. Other keyboards can share their VID/PID.
     static func makeManager() -> IOHIDManager {
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         let matches = allCases.map { [kIOHIDProductKey: $0.rawValue, kIOHIDTransportKey: "Bluetooth"] }
@@ -22,19 +22,19 @@ enum KeyboardModel: String, CaseIterable {
     }
 }
 
-/// 一次电量读数。
+/// A single battery reading.
 struct K3Reading {
     let model: KeyboardModel
     let percent: Int
-    /// 键盘蓝牙地址，用作稳定的 Accessory Identifier。
+    /// The Bluetooth address serves as a stable accessory identifier.
     let identifier: String
     let date: Date
 }
 
-/// 从 Keychron K3 / K2 读电量（HID report 3）。
+/// Read the Keychron K3 or K2 battery level from HID input report 3.
 ///
-/// report 3 返回 8 字节：`byte[1]` 是电量，`byte[2..<8]` 是蓝牙地址。
-/// descriptor 声明 report 3 只有 1 字节，实际多出的 6 字节正好是 BD_ADDR。
+/// In the eight-byte report, byte 1 holds the percentage and bytes 2 through 7 hold the Bluetooth address.
+/// The descriptor declares a one-byte payload. The six extra bytes contain the BD_ADDR.
 enum K3Reader {
     static let reportID: CFIndex = 3
 
@@ -48,32 +48,32 @@ enum K3Reader {
         var description: String {
             switch self {
             case .notFound:
-                return "没找到键盘（未连接 / 不在蓝牙模式）"
+                return "Keyboard not found. Check the Bluetooth connection and keyboard mode."
             case .cannotOpen(let r):
-                return String(format: "无法打开设备 (0x%08x)", r)
+                return String(format: "Could not open the device (0x%08x)", r)
             case .getReportFailed(let r):
-                return String(format: "读取 report 失败 (0x%08x)", r)
+                return String(format: "Could not read the HID report (0x%08x)", r)
             case .shortResponse(let n):
-                return "返回数据过短 (\(n) 字节)"
+                return "HID report too short (\(n) bytes)"
             case .invalidResponse:
-                return "K2 电量报告无效"
+                return "Invalid K2 battery report"
             }
         }
     }
 
-    // MARK: - 输入监控权限
+    // MARK: - Input Monitoring permission
 
     static var hasInputMonitoring: Bool {
         IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
     }
 
-    /// 主动请求一次授权（系统只在没问过时弹窗）。
+    /// Request access once. macOS prompts only on the first request.
     @discardableResult
     static func requestInputMonitoring() -> Bool {
         IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
     }
 
-    /// 每次新建 manager 重新枚举，拿到全新视图。
+    /// Create a new manager for a fresh view of connected devices.
     private static func findDevice() -> (IOHIDDevice, KeyboardModel)? {
         let manager = KeyboardModel.makeManager()
         IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
@@ -92,12 +92,12 @@ enum K3Reader {
         return nil
     }
 
-    /// nil 和空集合作一个意思：这次没问到。
+    /// Treat a missing device list as an empty set.
     private static func copyDevices(_ manager: IOHIDManager) -> Set<IOHIDDevice> {
         (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
     }
 
-    /// 读一次电量。键盘不会主动推 report 3，只能问。
+    /// Request a reading explicitly. The keyboard does not send report 3 on its own.
     static func read() throws -> K3Reading {
         guard let (device, model) = findDevice() else { throw ReadError.notFound }
 
