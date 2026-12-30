@@ -1,16 +1,16 @@
 import Foundation
 import IOKit.hid
 
-/// Respond to HID connections and removals immediately between polls.
+/// 盯 HID 设备树，键盘连上 / 断开立刻回调，不用等轮询。
 final class Watcher {
 
     var onConnect: (() -> Void)?
     var onDisconnect: (() -> Void)?
 
-    /// Keep the manager alive to continue receiving callbacks.
+    /// 必须持有，否则 manager 释放后回调不再来。
     private var manager: IOHIDManager?
 
-    /// Pending device check after a removal.
+    /// 攒着的那次「拆完再看一眼设备树」。
     private var pendingRecheck: DispatchWorkItem?
 
     @discardableResult
@@ -43,15 +43,15 @@ final class Watcher {
 
     deinit { stop() }
 
-    // MARK: - Callbacks
+    // MARK: - 回调
 
     private static let matched: IOHIDDeviceCallback = { context, _, _, device in
         guard KeyboardModel.model(of: device) != nil else { return }
         from(context)?.onConnect?()
     }
 
-    /// The manager filters by model and transport. If the properties are already gone,
-    /// wait briefly before checking for another supported keyboard to publish.
+    /// manager 已按型号和蓝牙过滤。节点属性已拆掉时稍等再让服务重新枚举，
+    /// 即使还有另一把兼容键盘，也需要重新读取并切换电源记录。
     private static let removed: IOHIDDeviceCallback = { context, _, _, device in
         guard let watcher = from(context) else { return }
 
@@ -62,9 +62,9 @@ final class Watcher {
         watcher.scheduleRecheck()
     }
 
-    // MARK: - Recheck after device properties disappear
+    // MARK: - 认不出的移除：问设备树
 
-    /// Combine a burst of removal callbacks into a single check.
+    /// 成批拆除的回调连着来，攒一下并成一次查询。
     private static let settleDelay: TimeInterval = 0.1
 
     private func scheduleRecheck() {

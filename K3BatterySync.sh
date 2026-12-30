@@ -1,33 +1,33 @@
 #!/bin/bash
-# K3BatterySync.sh — Manage K3 Battery Sync
+# K3BatterySync.sh —— K3 Battery Sync 的控制面板
 #
-#   ./K3BatterySync.sh install     Install the LaunchAgent and start it now and at login
-#   ./K3BatterySync.sh uninstall   Remove the LaunchAgent and offer to open permission settings
-#   ./K3BatterySync.sh start       Start the service and re-enable startup at login
-#   ./K3BatterySync.sh restart     Reload the service after changing permissions
-#   ./K3BatterySync.sh status      Show the current status
-#   ./K3BatterySync.sh stop        Stop the service and disable startup at login
+#   ./K3BatterySync.sh install     装成登录自启（LaunchAgent）并立即启动
+#   ./K3BatterySync.sh uninstall   卸掉自启（会问一句要不要顺手删掉授权）
+#   ./K3BatterySync.sh start       重新开始
+#   ./K3BatterySync.sh restart     重启（改完权限用它）
+#   ./K3BatterySync.sh status      看状态
+#   ./K3BatterySync.sh stop        停掉，并且不再自启
 #
-#   ./K3BatterySync.sh hide        Hide the menu bar icon and keep syncing
-#   ./K3BatterySync.sh show        Show the menu bar icon
+#   ./K3BatterySync.sh hide        隐藏菜单栏图标（程序继续后台跑）
+#   ./K3BatterySync.sh show        恢复菜单栏图标
 #
-#   ./K3BatterySync.sh debug on    Enable debug logging (off by default)
-#   ./K3BatterySync.sh debug off   Disable debug logging
+#   ./K3BatterySync.sh debug on    开始往日志里写（默认关，日志平时为空）
+#   ./K3BatterySync.sh debug off   停止写日志
 #
-# Component names
-#   K3 Battery Sync         Product name
-#   K3BatterySync.sh        Control script
-#   K3BatterySyncService    Executable started by launchd
+# 名字分三层：
+#   K3 Battery Sync         产品名
+#   K3BatterySync.sh        ← 本脚本，你敲的入口
+#   K3BatterySyncService    编译出来的二进制，launchd 拉的就是它
 #
-# The service needs Input Monitoring permission to read the battery report.
-# The installer prints instructions for granting access.
+# ⚠️ install 完还差一步：给它「输入监控」权限，否则读不到键盘。
+#    见下方 install 输出的说明。
 set -euo pipefail
 cd "$(dirname "$0")"
 
 LABEL="com.lokhsu.k3batterysync"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 BIN="$(pwd)/K3BatterySyncService"
-# Log file for the service’s standard output.
+# 正常输出 + 崩溃 stderr 都进这一个文件。
 LOG="$HOME/Library/Logs/k3batterysync.log"
 
 DOMAIN="gui/$(id -u)"
@@ -35,7 +35,7 @@ DOMAIN="gui/$(id -u)"
 INPUT_MONITORING_PANE="x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
 
 need_binary() {
-    [ -x "$BIN" ] || { echo "✗ Cannot run ${BIN}. Run ./build.sh first." >&2; exit 1; }
+    [ -x "$BIN" ] || { echo "✗ 还没有 ${BIN}，先跑 ./build.sh" >&2; exit 1; }
 }
 
 install() {
@@ -71,93 +71,93 @@ EOF
 
     restart
     echo
-    echo "==> Installed $PLIST"
-    echo "==> Log: $LOG"
+    echo "==> 已装好: $PLIST"
+    echo "==> 日志:   $LOG"
     echo
-    echo "⚠️  Enable Input Monitoring to read the keyboard battery level."
-    echo "    Open System Settings → Privacy & Security → Input Monitoring."
-    echo "    Enable K3BatterySyncService, then run ./K3BatterySync.sh restart."
-    echo "    If missing or rebuilt, remove any old entry, click +, press Command-Shift-G, and add $BIN"
-    echo "    The service exits if permission is missing."
+    echo "⚠️  还差一步 —— 开「输入监控」权限，否则读不到键盘："
+    echo "    服务启动会自己弹窗申请，点「打开系统设置」→ 隐私与安全性 → 输入监控"
+    echo "    把 K3BatterySyncService 打开，再跑 ./K3BatterySync.sh restart"
+    echo "    没弹窗 / 重编译过就手动加：删旧条目 → + → ⌘⇧G 粘贴 $BIN"
+    echo "    （没授权时服务会自己退出，不会空转）"
     echo
 }
 
 restart() {
     need_binary
 
-    # launchd rejects bootstrap for a disabled job. Enable it first.
+    # 先 enable——disable 过的 job 直接 bootstrap 会被 launchd 拒掉。
     launchctl enable "$DOMAIN/$LABEL"
 
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 
-    # Retry if bootstrap reports an I/O error immediately after bootout.
+    # bootout 之后马上 bootstrap 会撞 "Input/output error"，等一下重试。
     for _ in 1 2 3 4 5; do
         if launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null; then
-            echo "==> LaunchAgent loaded"
+            echo "==> 已启动"
             return
         fi
         sleep 1
     done
 
-    echo "✗ Could not start the service. Check launchctl print $DOMAIN/$LABEL" >&2
+    echo "✗ 启动失败，手动看看：launchctl print $DOMAIN/$LABEL" >&2
     exit 1
 }
 
-# Unload the job and keep it disabled across logins and restarts.
+# 停掉并保持停：bootout 卸 job，disable 记住别自启（跨重启有效）。
 stop() {
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
     launchctl disable "$DOMAIN/$LABEL"
-    echo "==> Service stopped. The keyboard battery entry has been removed."
-    echo "    Startup at login is disabled. Input Monitoring permission is unchanged."
-    echo "    To start again, run ./K3BatterySync.sh start"
+    echo "==> 已停：进程退出，控制中心那条同时撤下"
+    echo "    不会再自启（跨重启有效），「输入监控」授权留着没动"
+    echo "    重新开始：./K3BatterySync.sh start"
 }
 
 start() {
     need_binary
-    [ -f "$PLIST" ] || { echo "✗ LaunchAgent missing. Run ./K3BatterySync.sh install first." >&2; exit 1; }
+    [ -f "$PLIST" ] || { echo "✗ 还没安装自启动文件，先跑 ./K3BatterySync.sh install" >&2; exit 1; }
     restart
 }
 
-# Allow the user to dismiss the dialog without aborting the script under set -e.
+# osascript 弹窗问要不要去删授权；点「以后再说」退出码非 0，用 `|| true` 兜住 set -e。
 ask_remove_grant() {
     local answer
     answer=$(osascript \
         -e 'on run argv' \
-        -e 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"Open Settings", "Not Now"} default button "Open Settings" with icon caution' \
+        -e 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"打开设置", "以后再说"} default button "打开设置" with icon caution' \
         -e 'return button returned of result' \
         -e 'end run' \
-        $'K3 Battery Sync has been uninstalled.\n\nOpen Input Monitoring to remove access for K3BatterySyncService?' \
+        $'K3 Battery Sync 已卸载\n\n是否立即移除 K3BatterySyncService 的"输入监控"权限？' \
         "K3 Battery Sync") || true
 
-    if [ "$answer" = "Open Settings" ]; then
-        echo "==> In Input Monitoring, select K3BatterySyncService and click − to remove it."
+    if [ "$answer" = "打开设置" ]; then
+        echo "==> 已打开「输入监控」—— 选中 K3BatterySyncService，按 − 删掉"
         open "$INPUT_MONITORING_PANE"
     elif [ -z "$answer" ]; then
-        echo "    To remove access later, open System Settings → Privacy & Security → Input Monitoring."
+        echo "    （没开设置 —— 要删那条授权的话手动开 System Settings → Privacy & Security → 输入监控）"
     fi
 }
 
 uninstall() {
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
     rm -f "$PLIST"
-    echo "==> Uninstalled. The log remains at ${LOG}."
+    echo "==> 已卸载（日志留在 ${LOG}）"
     ask_remove_grant
 }
 
 status() {
     if launchctl print-disabled "$DOMAIN" 2>/dev/null \
         | grep -q "\"${LABEL}\"[[:space:]]*=>[[:space:]]*disabled"; then
-        echo "LaunchAgent: disabled (run ./K3BatterySync.sh start to enable startup at login)"
+        echo "LaunchAgent: 已停用（不会自启 —— ./K3BatterySync.sh start 恢复）"
     elif launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
-        echo "LaunchAgent: loaded"
+        echo "LaunchAgent: 已加载"
     else
-        echo "LaunchAgent: not loaded"
+        echo "LaunchAgent: 未加载"
     fi
-    echo -n "Process:     "; pgrep -fl K3BatterySyncService || echo "(not running)"
+    echo -n "进程:        "; pgrep -fl K3BatterySyncService || echo "(没在跑)"
     echo
-    echo "Status file:"
+    echo "状态文件:"
     cat "$HOME/Library/Application Support/K3BatterySync/status.json" 2>/dev/null | sed 's/^/  /' \
-        || echo "  (no status file yet)"
+        || echo "  (还没有)"
 }
 
 hide() { need_binary; "$BIN" --hide; }
@@ -166,7 +166,7 @@ show() { need_binary; "$BIN" --show; }
 debug() {
     case "${1:-}" in
         on|off) need_binary; "$BIN" --debug "$1" ;;
-        *) echo "Usage: $0 debug {on|off}" >&2; exit 1 ;;
+        *) echo "用法: $0 debug {on|off}" >&2; exit 1 ;;
     esac
 }
 
@@ -181,7 +181,7 @@ case "${1:-}" in
     show)      show ;;
     debug)     debug "${2:-}" ;;
     *)
-        echo "Usage: $0 {install|restart|stop|start|status|uninstall|hide|show|debug on|debug off}" >&2
+        echo "用法: $0 {install|restart|stop|start|status|uninstall|hide|show|debug on|debug off}" >&2
         exit 1
         ;;
 esac

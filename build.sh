@@ -1,24 +1,24 @@
 #!/bin/bash
-# Build K3BatterySyncService
+# 编译 K3BatterySyncService
 #
-#   ./build.sh          Build ./K3BatterySyncService
-#   ./build.sh run      Build and run the service (Control-C to quit)
+#   ./build.sh          构建出 ./K3BatterySyncService
+#   ./build.sh run      构建完直接跑（Ctrl-C 退出）
 set -euo pipefail
 cd "$(dirname "$0")"
 
 BIN="K3BatterySyncService"
 
-echo "==> Building K3BatterySyncService"
+echo "==> 编译"
 rm -f "$BIN"
 swiftc -O -swift-version 5 \
     -framework AppKit -framework IOKit \
     Sources/*.swift \
     -o "$BIN"
 
-echo "==> Built $(pwd)/$BIN"
+echo "==> 完成: $(pwd)/$BIN"
 
 if [ "${1:-}" = "run" ]; then
-    echo "==> Starting the service (Control-C to quit)"
+    echo "==> 启动（Ctrl-C 退出）"
     echo
     exec "./$BIN"
 fi

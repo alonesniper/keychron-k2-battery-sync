@@ -1,8 +1,8 @@
 import AppKit
 
-/// Background service that syncs Keychron K3 and K2 battery levels with macOS.
+/// 菜单栏常驻程序：把 Keychron K3 / K2 的电量同步进 macOS 电池 UI。
 ///
-/// K3BatterySyncService accepts --hide, --show, and --debug on|off.
+/// 编译产物是 K3BatterySyncService，支持 --hide / --show / --debug on|off。
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var statusItem: NSStatusItem?
@@ -16,17 +16,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastError: String?
     private var timer: Timer?
     private var pollCount = 0
-    /// Retain the signal sources so their handlers remain active.
+    /// 必须持有，否则 DispatchSource 释放后不再触发。
     private var signalSources: [DispatchSourceSignal] = []
 
     private let pollInterval: TimeInterval = 120
     private let lowThreshold = 20
 
-    /// A nil value means the first read is still pending.
+    /// nil = 还没读过。
     private var devicePresent: Bool?
-    /// Pause periodic polling while the screen is locked.
+    /// 锁屏时停轮询。
     private var screenLocked = false
-    /// Track menu bar visibility to detect changes.
+    /// 缓存菜单栏按钮状态，用来判断是否隐藏。
     private var menuBarHidden = false
     private var debugLogging = false
 
@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return f
     }()
 
-    // MARK: - App lifecycle
+    // MARK: - 生命周期
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         debugLogging = Prefs.debugLogging
@@ -61,36 +61,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func startWatchingConnection() {
         watcher.onConnect = { [weak self] in
-            self?.say("Bluetooth connected. Reading the battery level now.")
+            self?.say("蓝牙已连上 → 立刻读一次")
             self?.poll()
         }
         watcher.onDisconnect = { [weak self] in
-            self?.say("Bluetooth disconnected. Checking for a keyboard now.")
+            self?.say("蓝牙已断开 → 立刻确认")
             self?.poll()
         }
 
         let result = watcher.start()
         if result != kIOReturnSuccess {
-            // Device callbacks can still arrive even if opening the manager fails.
-            say(String(format: "⚠️ Could not open the HID manager (0x%08x). Device callbacks may still work.", result))
+            // open 失败不影响设备进出回调，照常跑。
+            say(String(format: "⚠️ HID 事件监听没起来 (0x%08x) —— 设备进出回调实测仍会触发", result))
         }
     }
 
     private func observeSystemEvents() {
         let center = NSWorkspace.shared.notificationCenter
 
-        // Watch for display wake. The computer itself can wake while the screen is still locked.
+        // 只监听「屏幕唤醒」：整机唤醒总发生在锁屏期间，读不到也看不见。
         let events: [(NSNotification.Name, String)] = [
-            (NSWorkspace.screensDidWakeNotification, "Display woke"),
+            (NSWorkspace.screensDidWakeNotification, "屏幕唤醒"),
         ]
         for (name, what) in events {
             _ = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.say("\(what). Refreshing the battery level.")
+                self?.say("\(what) → 重新读一次")
                 self?.poll()
             }
         }
 
-        // Pause polling on lock and request a reading as soon as the screen unlocks.
+        // 锁屏停轮询、解锁立刻读一次。
         let lockEvents: [(String, Bool)] = [
             ("com.apple.screenIsLocked",   true),
             ("com.apple.screenIsUnlocked", false),
@@ -101,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ) { [weak self] _ in
                 guard let self else { return }
                 self.screenLocked = locked
-                self.say(locked ? "Screen locked. Pausing polling." : "Screen unlocked. Refreshing the battery level.")
+                self.say(locked ? "屏幕已锁定 → 暂停轮询" : "屏幕已解锁 → 立刻读一次")
                 self.poll()
             }
         }
@@ -109,12 +109,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         powerSource.unregister()
-        say("Exiting. Removed the keyboard battery entry.")
+        say("已退出，小组件键盘电池显示已撤下")
     }
 
-    // MARK: - Console output
+    // MARK: - 终端输出
 
-    /// Debug logging is off by default.
+    /// 调试日志，默认关。
     private func say(_ message: String) {
         guard debugLogging else { return }
         print("\(timeFormatter.string(from: Date()))  \(message)")
@@ -133,21 +133,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func shutdown() {
         powerSource.unregister()
-        say("Exiting. Removed the keyboard battery entry.")
+        say("已退出，小组件键盘电池显示已撤下")
         exit(0)
     }
 
-    /// Request access once. Exit with code 0 if denied so launchd does not keep restarting the service.
+    /// 没权限就申请一次然后退出。退出码必须 0，否则 KeepAlive 当成崩溃反复拉起。
     private func requireInputMonitoring() {
         guard !K3Reader.hasInputMonitoring else { return }
 
         let granted = K3Reader.requestInputMonitoring()
         guard granted || K3Reader.hasInputMonitoring else {
-            let why = "Input Monitoring permission is required to read the keyboard battery level."
-            // Wait for the notification before exiting. Debug logging is normally off.
+            let why = "缺「输入监控」权限，读不到键盘"
+            // 不走 say()（日志默认静默），发系统横幅；blocking 是因为紧接着 exit(0)。
             notifier.announce(title: "K3 Battery Sync",
-                              subtitle: "Input Monitoring required",
-                              body: "Enable K3BatterySyncService in System Settings → Privacy & Security → Input Monitoring, then restart the service.",
+                              subtitle: "需要输入监控权限",
+                              body: "请在系统设置 → 隐私与安全 → 输入监控中开启权限后重新运行。",
                               blocking: true)
             lastError = why
             menuBarHidden = Prefs.menuBarHidden
@@ -156,15 +156,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // MARK: - Polling
+    // MARK: - 轮询开关
 
-    /// Stop the timer when the keyboard disconnects or the screen locks.
-    /// Event handlers can still request readings.
+    /// 定时器跟「键盘在不在」「屏幕锁没锁」走；断开或锁屏就停。
+    /// 停的是定时器，不是事件驱动的读。
     private func syncPollTimer() {
         if devicePresent == false {
-            stopPollTimer("Waiting for the keyboard to reconnect.")
+            stopPollTimer("断开期间不再空转，键盘连上时自动继续")
         } else if screenLocked {
-            stopPollTimer("Waiting for the screen to unlock.")
+            stopPollTimer("锁屏期间不读，解锁时自动继续")
         } else {
             startPollTimer()
         }
@@ -175,14 +175,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
             self?.poll()
         }
-        say("Polling every \(Int(pollInterval)) seconds.")
+        say("轮询已开启：每 \(Int(pollInterval)) 秒一次")
     }
 
     private func stopPollTimer(_ why: String) {
         guard timer != nil else { return }
         timer?.invalidate()
         timer = nil
-        say("Polling paused. \(why)")
+        say("轮询已暂停 —— \(why)")
     }
 
     private func poll() {
@@ -204,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             lastReading = reading
             devicePresent = true
 
-            // The battery report has no charging flag. Report the keyboard as discharging.
+            // 电量报告没有充电状态，一律报 discharging。
             let charging = false
             let published = powerSource.publish(name: reading.model.rawValue,
                                                 identifier: reading.identifier,
@@ -214,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 lastError = powerSource.lastError
             }
 
-            let mark = published ? "✓" : "✗ \(lastError ?? "Could not publish battery level")"
+            let mark = published ? "✓" : "✗ \(lastError ?? "发布失败")"
             say("\(String(format: "%3d", reading.percent))%     \(mark)")
 
             notifier.check(model: reading.model, percent: reading.percent, charging: charging)
@@ -223,13 +223,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             lastError = (error as? K3Reader.ReadError)?.description ?? error.localizedDescription
             let present = !isDisconnected(error)
             devicePresent = present
-            say(present ? " ──     Read failed: \(lastError ?? "")"
-                        : "Keyboard missing from the HID device list. Bluetooth disconnected.")
+            say(present ? " ──     读不到：\(lastError ?? "")"
+                        : "键盘不在 HID 设备列表里（蓝牙已断开）")
 
-            // Remove the entry only after confirming a disconnection.
+            // 蓝牙真断了才撤。
             if !present, powerSource.isRegistered {
                 powerSource.unregister()
-                say("Removed the keyboard battery entry.")
+                say("→ 小组件键盘电池显示已撤下")
             }
         }
 
@@ -238,20 +238,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         syncPollTimer()
     }
 
-    /// Only .notFound means the keyboard disappeared from the HID device list.
+    /// `.notFound` = 键盘从 HID 列表消失 = 蓝牙真断了。
     private func isDisconnected(_ error: Error) -> Bool {
         guard let readError = error as? K3Reader.ReadError else { return false }
         if case .notFound = readError { return true }
         return false
     }
 
-    // MARK: - Menu
+    // MARK: - 菜单
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
         if !K3Reader.hasInputMonitoring {
-            let item = NSMenuItem(title: "⚠️ Enable Input Monitoring…",
+            let item = NSMenuItem(title: "⚠️ 缺「输入监控」权限 — 点这里去开",
                                   action: #selector(openInputMonitoringSettings),
                                   keyEquivalent: "")
             item.target = self
@@ -259,50 +259,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
-        menu.addItem(label("Connection", connectionText))
+        menu.addItem(label("连接", connectionText))
 
         if let reading = lastReading {
             let age = Int(Date().timeIntervalSince(reading.date))
-            menu.addItem(label("Battery", "\(reading.percent)%"))
-            menu.addItem(label("Updated", age < 90 ? "Just now" : "\(age / 60) min ago"))
-            menu.addItem(label("Device", reading.model.rawValue))
+            menu.addItem(label("电量", "\(reading.percent)%"))
+            menu.addItem(label("更新于", age < 90 ? "刚刚" : "\(age / 60) 分钟前"))
+            menu.addItem(label("设备", reading.model.rawValue))
         } else {
-            menu.addItem(label("Battery", "—"))
-            menu.addItem(label("Status", lastError ?? "No reading yet"))
+            menu.addItem(label("电量", "—"))
+            menu.addItem(label("状态", lastError ?? "还没读到"))
         }
 
         menu.addItem(.separator())
 
-        let refresh = NSMenuItem(title: "Refresh Now", action: #selector(refreshNow), keyEquivalent: "r")
+        let refresh = NSMenuItem(title: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
         refresh.target = self
         menu.addItem(refresh)
 
-        let hide = NSMenuItem(title: "Hide Menu Bar Icon", action: #selector(hideMenuBarIcon),
+        let hide = NSMenuItem(title: "隐藏菜单栏图标", action: #selector(hideMenuBarIcon),
                               keyEquivalent: "")
         hide.target = self
         menu.addItem(hide)
 
         menu.addItem(.separator())
 
-        let quit = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
     }
 
     private var connectionText: String {
         switch devicePresent {
-        case .some(true):  return "Connected"
-        case .some(false): return "Disconnected"
-        case nil:          return "Unknown (no reading yet)"
+        case .some(true):  return "已连接"
+        case .some(false): return "未连接"
+        case nil:          return "未知（还没读到）"
         }
     }
 
     private func label(_ title: String, _ value: String) -> NSMenuItem {
-        let item = NSMenuItem(title: "\(title): \(value)", action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: "\(title)：\(value)", action: nil, keyEquivalent: "")
         item.isEnabled = false
         return item
     }
 
-    // MARK: - Menu bar title
+    // MARK: - 菜单栏标题
 
     private func render() {
         guard let button = statusItem?.button else { return }
@@ -310,9 +310,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let text: String
         let color: NSColor
 
-        // Use the connection state and battery level to choose a color, regardless of reading age.
+        // 颜色只看连接状态，不看「多久没更新」。
         if devicePresent == false {
-            text = "Keychron disconnected"
+            text = "Keychron 未连接"
             color = .secondaryLabelColor
         } else if let reading = lastReading {
             text = "\(reading.percent)%"
@@ -328,13 +328,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
     }
 
-    // MARK: - Actions
+    // MARK: - 动作
 
     @objc private func refreshNow() {
         poll()
     }
 
-    /// Hiding the icon keeps the service running. Use the show command to restore it.
+    /// 隐藏/显示图标，程序照跑。藏起来后恢复只能走终端 show。
     private func applyMenuBarVisibility() {
         let hidden = Prefs.menuBarHidden
         if !hidden && statusItem == nil {
@@ -345,8 +345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem?.isVisible = !hidden
         if hidden != menuBarHidden {
             menuBarHidden = hidden
-            say(hidden ? "Menu bar icon hidden. Sync continues. Run ./K3BatterySync.sh show to restore the icon."
-                       : "Menu bar icon restored.")
+            say(hidden ? "菜单栏图标已隐藏（程序继续后台跑，./K3BatterySync.sh show 恢复）"
+                       : "菜单栏图标已恢复")
         }
         writeStatus()
     }
@@ -361,8 +361,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.open(url)
     }
 
-    // MARK: - Status file
-    // Save diagnostic information even when the menu bar is unavailable.
+    // MARK: - 状态文件
+    // 菜单栏出问题时 UI 看不出所以然，落一份 JSON 到磁盘供诊断。
 
     private func writeStatus() {
         var status: [String: Any] = [
@@ -392,8 +392,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-// MARK: - Command-line options
-// --hide, --show, and --debug save the preference, notify the service, and exit.
+// MARK: - 命令行开关
+// --hide / --show / --debug 只改偏好文件 + 广播一声就退出。
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 
@@ -401,19 +401,19 @@ if arguments.contains("--hide") || arguments.contains("--show") {
     let hidden = arguments.contains("--hide")
     Prefs.menuBarHidden = hidden
     Prefs.broadcastChange()
-    print("==> Menu bar icon \(hidden ? "hidden" : "restored")")
+    print("==> 菜单栏图标\(hidden ? "已隐藏" : "已恢复")")
     exit(0)
 }
 
 if let index = arguments.firstIndex(of: "--debug") {
     let value = index + 1 < arguments.count ? arguments[index + 1].lowercased() : ""
     guard value == "on" || value == "off" else {
-        print("Usage: K3BatterySyncService --debug {on|off}")
+        print("用法: K3BatterySyncService --debug {on|off}")
         exit(1)
     }
     Prefs.debugLogging = (value == "on")
     Prefs.broadcastChange()
-    print("==> Debug logging \(value == "on" ? "enabled" : "disabled")")
+    print("==> 调试日志已\(value == "on" ? "开启" : "关闭")")
     exit(0)
 }
 

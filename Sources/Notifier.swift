@@ -1,8 +1,8 @@
 import Foundation
 
-/// Show one low-battery notification per threshold and reset at 22%.
+/// 系统横幅：低电量提醒（每档报一次、回升到 22% 重置）
 ///
-/// Use osascript because UNUserNotificationCenter requires an app bundle.
+/// 走 osascript，不用 UNUserNotificationCenter（后者要求打包成 .app）。
 final class Notifier {
 
     private let thresholds = [20, 10]
@@ -11,10 +11,10 @@ final class Notifier {
     var emit: ((String) -> Void)?
 
     func check(model: KeyboardModel, percent: Int, charging: Bool) {
-        // Keep the existing K3 history and track K2 notifications separately.
+        // 保留 K3 原有提醒记录，切换型号时互不影响。
         let key = model == .k3 ? Self.notifiedKey : Self.notifiedKey + ".k2"
         var alreadyNotified = Set(UserDefaults.standard.array(forKey: key) as? [Int] ?? [])
-        // Wait until 22% to avoid repeated alerts near a threshold.
+        // 回升到 22% 才开始新一轮提醒，避免阈值附近波动反复弹窗。
         if percent >= 22 {
             if !alreadyNotified.isEmpty { UserDefaults.standard.removeObject(forKey: key) }
             return
@@ -23,15 +23,15 @@ final class Notifier {
 
         let reached = thresholds.filter { percent <= $0 }
         guard reached.contains(where: { !alreadyNotified.contains($0) }) else { return }
-        // Save all thresholds crossed by this reading, but show only one notification.
+        // 一次跨过两档时一起记下，只发一条横幅；记录落盘供重启后恢复。
         alreadyNotified.formUnion(reached)
         UserDefaults.standard.set(Array(alreadyNotified), forKey: key)
         showBanner(title: model.rawValue,
-                   body: "\(percent)% battery remaining")
+                   body: "电量剩余 \(percent)%")
     }
 
-    /// Show a one-time notice, such as a startup error, without changing the alert thresholds.
-    /// Use blocking mode when the caller is about to exit.
+    /// 单发一条横幅，不走阈值状态机。给「起不来」这类一次性原因用。
+    /// blocking 时在调用线程跑完再返回——紧接着 exit() 的场合必须用它。
     func announce(title: String, subtitle: String = "", body: String, blocking: Bool = false) {
         showBanner(title: title, body: body, subtitle: subtitle, blocking: blocking)
     }
@@ -42,7 +42,7 @@ final class Notifier {
                 display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv) sound name "Basso"
             end run
             """
-        // Pass the body, title, and subtitle to the script in that order.
+        // argv 顺序：body、title、subtitle。
         let argv = ["-e", script, body, title, subtitle]
 
         let run = { [weak self] in
@@ -54,9 +54,9 @@ final class Notifier {
                 try process.run()
                 process.waitUntilExit()
                 guard process.terminationStatus != 0 else { return }
-                self?.report("Could not show notification. osascript exited with code \(process.terminationStatus)")
+                self?.report("横幅发不出去：osascript 退出码 \(process.terminationStatus)")
             } catch {
-                self?.report("Could not show notification: \(error.localizedDescription)")
+                self?.report("横幅发不出去：\(error.localizedDescription)")
             }
         }
 

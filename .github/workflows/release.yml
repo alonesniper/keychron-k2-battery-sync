@@ -1,6 +1,6 @@
 name: Release
 
-# Build and publish a ZIP archive for a v* tag or a manual run.
+# 推 tag（v*）或手动触发时：编译 → 打包 zip → 发布到 GitHub Releases。
 on:
   push:
     tags:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (for example, v1.0.0)'
+        description: '版本 tag（如 v1.0.0）'
         required: true
 
 permissions:
@@ -16,14 +16,14 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-latest  # The prebuilt package targets Apple silicon (arm64).
+    runs-on: macos-latest  # Apple Silicon（arm64），对应预编译包只支持 arm64
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build
+      - name: 编译
         run: ./build.sh
 
-      - name: Package the service
+      - name: 打包
         run: |
           mkdir -p dist/K3BatterySync
           cp K3BatterySync.sh dist/K3BatterySync/
@@ -31,7 +31,7 @@ jobs:
           cp README.md dist/K3BatterySync/
           (cd dist && zip -r ../K3BatterySync-arm64.zip K3BatterySync)
 
-      - name: Publish to GitHub Releases
+      - name: 发布到 GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}

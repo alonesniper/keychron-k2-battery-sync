@@ -1,12 +1,12 @@
 import Foundation
 import IOKit
 
-/// Register the keyboard as an accessory power source for macOS.
-/// Resolve the three private IOKit symbols with dlsym. The public headers omit them.
+/// 把 K3 注册成 accessory power source，让它出现在控制中心「电池」区。
+/// 三个符号是 IOKit SPI：导出了但公开头文件没声明，按名字 dlsym 取。
 final class PowerSource {
 
-    // MARK: - Private API signatures
-    // IOPSCreatePowerSource takes one output pointer. The "Type" key specifies the source type.
+    // MARK: - SPI 签名
+    // IOPSCreatePowerSource 只收一个参数（out 指针）。类型由字典里的 "Type" 键决定。
     private typealias CreateFn     = @convention(c) (UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Int32
     private typealias SetDetailsFn = @convention(c) (UnsafeMutableRawPointer, CFDictionary) -> Int32
     private typealias ReleaseFn    = @convention(c) (UnsafeMutableRawPointer) -> Int32
@@ -22,7 +22,7 @@ final class PowerSource {
     private let setDetails = PowerSource.load("IOPSSetPowerSourceDetails", as: SetDetailsFn.self)
     private let release    = PowerSource.load("IOPSReleasePowerSource",    as: ReleaseFn.self)
 
-    /// Keep the handle opaque. Declaring it as CFTypeRef would cause ARC to retain it and crash.
+    /// 不透明句柄，不是 CF 对象；声明成 CFTypeRef 会让 ARC 去 retain，段错误。
     private var handle: UnsafeMutableRawPointer?
 
     private(set) var lastError: String?
@@ -31,15 +31,15 @@ final class PowerSource {
 
     deinit { unregister() }
 
-    /// Register or update the battery entry. Use a stable identifier across launches
-    /// so macOS recognizes the same accessory each time.
+    /// 登记或更新这条电源记录。identifier 必须跨启动稳定（这里用蓝牙地址），
+    /// 否则控制中心会把它当成另一个配件反复新建。
     @discardableResult
     func publish(name: String,
                  identifier: String,
                  percent: Int,
                  charging: Bool) -> Bool {
         guard let create, let setDetails else {
-            lastError = "Could not find the IOPS symbols in IOKit"
+            lastError = "IOKit 里找不到 IOPS 符号"
             return false
         }
 
@@ -47,7 +47,7 @@ final class PowerSource {
             var created: UnsafeMutableRawPointer?
             let result = create(&created)
             guard result == kIOReturnSuccess, let created else {
-                lastError = String(format: "IOPSCreatePowerSource failed (0x%08x)", result)
+                lastError = String(format: "IOPSCreatePowerSource 失败 (0x%08x)", result)
                 return false
             }
             handle = created
@@ -64,14 +64,14 @@ final class PowerSource {
             "Current Capacity":    max(0, min(percent, 100)),
             "Max Capacity":        100,
             "Low Warn Level":      20,
-            // IOPSKeys.h requires CFBoolean values. Numeric flags can silently hide the charging state.
+            // IOPSKeys.h 规定这两个是 CFBoolean；传 1/0 会被静默接受但充电状态永远不显示。
             "Is Present":          true,
             "Is Charging":         charging,
         ]
 
         let result = setDetails(handle, details as CFDictionary)
         guard result == kIOReturnSuccess else {
-            lastError = String(format: "IOPSSetPowerSourceDetails failed (0x%08x)", result)
+            lastError = String(format: "IOPSSetPowerSourceDetails 失败 (0x%08x)", result)
             return false
         }
 
@@ -79,7 +79,7 @@ final class PowerSource {
         return true
     }
 
-    /// Release the entry explicitly. macOS also removes it when the process exits.
+    /// 注销。进程退出时本来也会随之消失，显式调用更干净。
     func unregister() {
         guard let handle else { return }
         _ = release?(handle)
