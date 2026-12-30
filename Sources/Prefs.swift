@@ -38,7 +38,7 @@ enum Prefs {
     }
 
     static var menuBarHidden: Bool {
-        get { load()[menuBarKey] as? Bool ?? false }
+        get { load()[menuBarKey] as? Bool ?? true }
         set { store(menuBarKey, newValue) }
     }
 

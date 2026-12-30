@@ -7,18 +7,16 @@ final class Notifier {
 
     private let thresholds = [20, 10]
     private static let notifiedKey = "lowBatteryNotifiedThresholds"
-    private var alreadyNotified = Set(UserDefaults.standard.array(forKey: notifiedKey) as? [Int] ?? []) {
-        didSet {
-            UserDefaults.standard.set(Array(alreadyNotified), forKey: Self.notifiedKey)
-        }
-    }
 
     var emit: ((String) -> Void)?
 
-    func check(percent: Int, charging: Bool) {
+    func check(model: KeyboardModel, percent: Int, charging: Bool) {
+        // 保留 K3 原有提醒记录，切换型号时互不影响。
+        let key = model == .k3 ? Self.notifiedKey : Self.notifiedKey + ".k2"
+        var alreadyNotified = Set(UserDefaults.standard.array(forKey: key) as? [Int] ?? [])
         // 回升到 22% 才开始新一轮提醒，避免阈值附近波动反复弹窗。
         if percent >= 22 {
-            if !alreadyNotified.isEmpty { alreadyNotified.removeAll() }
+            if !alreadyNotified.isEmpty { UserDefaults.standard.removeObject(forKey: key) }
             return
         }
         guard !charging else { return }
@@ -27,7 +25,8 @@ final class Notifier {
         guard reached.contains(where: { !alreadyNotified.contains($0) }) else { return }
         // 一次跨过两档时一起记下，只发一条横幅；记录落盘供重启后恢复。
         alreadyNotified.formUnion(reached)
-        showBanner(title: "Keychron K3",
+        UserDefaults.standard.set(Array(alreadyNotified), forKey: key)
+        showBanner(title: model.rawValue,
                    body: "电量剩余 \(percent)%")
     }
 

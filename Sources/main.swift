@@ -1,11 +1,11 @@
 import AppKit
 
-/// 菜单栏常驻程序：把 Keychron K3 的电量同步进 macOS 电池 UI。
+/// 菜单栏常驻程序：把 Keychron K3 / K2 的电量同步进 macOS 电池 UI。
 ///
 /// 编译产物是 K3BatterySyncService，支持 --hide / --show / --debug on|off。
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
-    private var statusItem: NSStatusItem!
+    private var statusItem: NSStatusItem?
     private let menu = NSMenu()
 
     private let powerSource = PowerSource()
@@ -45,11 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         notifier.emit = { [weak self] message in self?.say(message) }
 
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         menu.delegate = self
-        statusItem.menu = menu
-        render()
-
         applyMenuBarVisibility()
         Prefs.observeChanges { [weak self] in
             DispatchQueue.main.async {
@@ -202,12 +198,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch outcome {
         case .success(let reading):
             lastError = nil
+            if lastReading?.identifier != reading.identifier {
+                powerSource.unregister()
+            }
             lastReading = reading
             devicePresent = true
 
-            // K3 读不到充电状态：插 USB-C 切到有线、蓝牙链路断，一律报 discharging。
+            // 电量报告没有充电状态，一律报 discharging。
             let charging = false
-            let published = powerSource.publish(name: "Keychron K3",
+            let published = powerSource.publish(name: reading.model.rawValue,
                                                 identifier: reading.identifier,
                                                 percent: reading.percent,
                                                 charging: charging)
@@ -218,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let mark = published ? "✓" : "✗ \(lastError ?? "发布失败")"
             say("\(String(format: "%3d", reading.percent))%     \(mark)")
 
-            notifier.check(percent: reading.percent, charging: charging)
+            notifier.check(model: reading.model, percent: reading.percent, charging: charging)
 
         case .failure(let error):
             lastError = (error as? K3Reader.ReadError)?.description ?? error.localizedDescription
@@ -266,7 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let age = Int(Date().timeIntervalSince(reading.date))
             menu.addItem(label("电量", "\(reading.percent)%"))
             menu.addItem(label("更新于", age < 90 ? "刚刚" : "\(age / 60) 分钟前"))
-            menu.addItem(label("标识", reading.identifier))
+            menu.addItem(label("设备", reading.model.rawValue))
         } else {
             menu.addItem(label("电量", "—"))
             menu.addItem(label("状态", lastError ?? "还没读到"))
@@ -306,20 +305,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - 菜单栏标题
 
     private func render() {
-        guard let button = statusItem.button else { return }
+        guard let button = statusItem?.button else { return }
 
         let text: String
         let color: NSColor
 
         // 颜色只看连接状态，不看「多久没更新」。
         if devicePresent == false {
-            text = "K3 未连接"
+            text = "Keychron 未连接"
             color = .secondaryLabelColor
         } else if let reading = lastReading {
             text = "\(reading.percent)%"
             color = reading.percent <= lowThreshold ? .systemRed : .labelColor
         } else {
-            text = "K3 —"
+            text = "Keychron —"
             color = .secondaryLabelColor
         }
 
@@ -338,7 +337,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 隐藏/显示图标，程序照跑。藏起来后恢复只能走终端 show。
     private func applyMenuBarVisibility() {
         let hidden = Prefs.menuBarHidden
-        statusItem.isVisible = !hidden
+        if !hidden && statusItem == nil {
+            statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            statusItem?.menu = menu
+            render()
+        }
+        statusItem?.isVisible = !hidden
         if hidden != menuBarHidden {
             menuBarHidden = hidden
             say(hidden ? "菜单栏图标已隐藏（程序继续后台跑，./K3BatterySync.sh show 恢复）"
@@ -369,10 +373,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             "menu_bar_hidden": menuBarHidden,
             "screen_locked": screenLocked,
         ]
-        if let devicePresent { status["k3_in_hid_device_list"] = devicePresent }
+        if let devicePresent {
+            status["keyboard_in_hid_device_list"] = devicePresent
+            status["k3_in_hid_device_list"] = devicePresent && lastReading?.model == .k3
+        }
         if let reading = lastReading {
             status["percent"] = reading.percent
-            status["identifier"] = reading.identifier
+            status["product"] = reading.model.rawValue
             status["reading_age_seconds"] = Int(Date().timeIntervalSince(reading.date))
         }
         status["last_error"] = lastError ?? NSNull()
